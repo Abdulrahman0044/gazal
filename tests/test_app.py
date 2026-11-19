@@ -5,6 +5,14 @@ fd,path=tempfile.mkstemp(suffix='.sqlite3');os.close(fd);os.environ['PROMPTTO_DB
 from fastapi.testclient import TestClient
 from app import app
 client=TestClient(app)
+def test_api_responses_include_server_processing_time(caplog):
+    caplog.set_level('INFO',logger='uvicorn.error')
+    response=client.get('/api/me')
+    assert response.status_code==401
+    assert response.headers['server-timing'].startswith('app;dur=')
+    assert response.headers['cache-control']=='no-store'
+    assert any('API GET /api/me status=401 duration_ms=' in record.message for record in caplog.records)
+
 def auth(email):
     r=client.post('/api/login',json={'email':email,'password':'DemoPass123!'})
     assert r.status_code==200,r.text

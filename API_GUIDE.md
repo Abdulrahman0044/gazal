@@ -32,7 +32,7 @@ POST /api/accounts/{a}/invitations/{i}/revoke — account admin; prevents future
 POST /api/invitations/inspect — token; displays onboarding information for a valid invite.
 POST /api/invitations/accept — token, optional password; a valid invite establishes account/project membership.
 
-SMTP invitation delivery needs GAZAL_PUBLIC_URL plus SMTP settings. It is attempted once. Task alerts are in-app, not email or mobile push. Automatic reminder scheduling is not implemented.
+SMTP invitation delivery needs GAZAL_PUBLIC_URL plus SMTP settings. It is attempted once. Check invitation `email_status` in the account invitation list; failed deliveries are logged by the backend with the failing SMTP stage and sanitized exception details. Task alerts are in-app, not email or mobile push. Automatic reminder scheduling is not implemented.
 
 ## Notification dropdown
 GET /api/accounts/{a}/notifications — recipient-only inbox, up to 100 newest records.
@@ -52,6 +52,7 @@ Employees, project managers, team leads and HR receive HTTP 403 for all performa
 GET /api/traction/definitions — metric keys and aggregation definitions.
 GET /api/accounts/{a}/projects/{p}/traction?start=YYYY-MM-DD&end=YYYY-MM-DD — values and history.
 GET/POST /api/accounts/{a}/projects/{p}/sources — configure metric and mode.
+POST /api/accounts/{a}/projects/{p}/manual — save a dated manual metric value; configure that metric's source as `manual` first. Counts must be whole numbers.
 POST /api/accounts/{a}/projects/{p}/imports/preview — multipart file (CSV/XLSX).
 POST /api/accounts/{a}/projects/{p}/imports/{i}/commit — commit validated import.
 POST /api/webhooks/{source} — signed, timestamped, deduplicated daily snapshots.

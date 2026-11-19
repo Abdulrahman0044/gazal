@@ -31,3 +31,17 @@ def test_signed_webhook_and_source_conflicts():
     assert client.post(b+'/imports/preview',headers=h,files={'file':('x.csv','date,metric,value\n2026-10-12,mrr,1\n')}).status_code==409
     assert 'secret' not in client.get(b+'/sources',headers=h).text
     assert next(m['value'] for m in client.get(b+'/traction',headers=h).json()['metrics'] if m['key']=='mrr')==5000
+
+def test_manual_source_accepts_counts_and_replaces_same_day():
+    h,a,p,b=context();payload={'metric':'active_users','date':'2026-10-12','value':8}
+    assert client.post(b+'/manual',headers=h,json=payload).status_code==409
+    assert client.post(b+'/sources',headers=h,json={'metric':'active_users','mode':'manual'}).status_code==200
+    assert client.post(b+'/manual',headers=h,json={**payload,'value':8.5}).status_code==422
+    assert client.post(b+'/manual',headers=h,json={**payload,'value':8}).status_code==200
+    assert client.post(b+'/manual',headers=h,json={**payload,'value':11}).status_code==200
+    d=client.get(b+'/traction',headers=h).json()
+    assert next(m['value'] for m in d['metrics'] if m['key']=='active_users')==11
+    assert len([r for r in d['history'] if r['metric']=='active_users'])==1
+    older=client.get(b+'/traction?start=2026-10-13&end=2026-10-20',headers=h).json()
+    assert next(m['value'] for m in older['metrics'] if m['key']=='active_users')==11
+    assert not [r for r in older['history'] if r['metric']=='active_users']

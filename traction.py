@@ -5,7 +5,49 @@ from datetime import date
 from fastapi import HTTPException,Depends,Request,UploadFile,File
 from pydantic import BaseModel,Field
 from openpyxl import load_workbook
-METRICS={'total_users':('Total users','count','snapshot'),'active_users':('Active users','count','snapshot'),'paying_customers':('Paying customers','count','snapshot'),'billed':('Billed','NGN','flow'),'collected':('Collected','NGN','flow'),'refunds':('Refunds','NGN','flow'),'mrr':('MRR','NGN','snapshot')}
+METRICS={
+    'total_users':('Registered users','count','snapshot'),
+    'active_users':('Daily active users','count','snapshot'),
+    'weekly_active_users':('Weekly active users','count','snapshot'),
+    'monthly_active_users':('Monthly active users','count','snapshot'),
+    'new_signups':('New sign-ups','count','flow'),
+    'activated_users':('Activated users','count','flow'),
+    'activation_rate':('Activation rate','%','snapshot'),
+    'posts_published':('Posts published','count','flow'),
+    'paying_customers':('Paying customers','count','snapshot'),
+    'organic_social':('Organic social sign-ups','count','flow'),
+    'organic_search':('Organic search sign-ups','count','flow'),
+    'paid_campaign':('Paid campaign sign-ups','count','flow'),
+    'referrals':('Referral / community sign-ups','count','flow'),
+    'direct_signups':('Direct / unknown sign-ups','count','flow'),
+    'website_visitors':('Website visitors','count','flow'),
+    'registered_period':('Registered in period','count','flow'),
+    'connected_accounts':('Connected accounts','count','snapshot'),
+    'first_posts':('Users scheduling or publishing a first post','count','flow'),
+    'scheduling_users':('Scheduling / publishing users','count','snapshot'),
+    'ai_tool_users':('AI content tool users','count','snapshot'),
+    'analytics_users':('Analytics users','count','snapshot'),
+    'sentiment_users':('Sentiment analysis users','count','snapshot'),
+    'multi_member_workspaces':('Workspaces with multiple active members','count','snapshot'),
+    'returning_users':('Returning users','count','snapshot'),
+    'dormant_users':('Users inactive for 30+ days','count','snapshot'),
+    'trials_started':('Trials started','count','flow'),
+    'paid_conversions':('Paid conversions','count','flow'),
+    'billed':('Billed','NGN','flow'),
+    'collected':('Collected','NGN','flow'),
+    'refunds':('Refunds','NGN','flow'),
+    'mrr':('Monthly recurring revenue','NGN','snapshot'),
+    'starter_users':('Starter plan users','count','snapshot'),
+    'professional_users':('Professional plan users','count','snapshot'),
+    'advanced_users':('Advanced plan users','count','snapshot'),
+    'individual_accounts':('Individual accounts','count','snapshot'),
+    'creator_accounts':('Creator accounts','count','snapshot'),
+    'small_business_accounts':('Small business accounts','count','snapshot'),
+    'brand_accounts':('Brand accounts','count','snapshot'),
+    'enterprise_accounts':('Enterprise accounts','count','snapshot'),
+    'influencer_accounts':('Influencer accounts','count','snapshot'),
+    'marketing_team_accounts':('Marketing team accounts','count','snapshot'),
+}
 def install(app,conn,current,enforce,uid,now):
     # Schema is initialized centrally before route registration.
     def scope(c,u,a,p,write=False):
@@ -27,6 +69,10 @@ def install(app,conn,current,enforce,uid,now):
         c.execute('INSERT INTO traction_values VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,project_id,metric,day) DO UPDATE SET value=excluded.value,source_id=excluded.source_id,updated_at=excluded.updated_at',(a,p,row['metric'],row['date'],row['value'],s,now()))
     class Source(BaseModel):
         metric:str;mode:str
+    class ManualValue(BaseModel):
+        metric:str
+        date:date
+        value:float=Field(ge=0,le=1_000_000_000_000)
     @app.get('/api/traction/definitions')
     def definitions(u=Depends(current)):return [{'key':k,'label':v[0],'unit':v[1],'aggregation':v[2]} for k,v in METRICS.items()]
     @app.get('/api/accounts/{a}/projects/{p}/sources')
@@ -35,11 +81,21 @@ def install(app,conn,current,enforce,uid,now):
             scope(c,u,a,p);return [dict(r) for r in c.execute('SELECT id,metric,mode,created_at FROM traction_sources WHERE account_id=? AND project_id=?',(a,p))]
     @app.post('/api/accounts/{a}/projects/{p}/sources')
     def source(a:str,p:str,b:Source,u=Depends(current)):
-        if b.metric not in METRICS or b.mode not in {'spreadsheet','webhook'}:raise HTTPException(422,'Invalid metric or source mode')
+        if b.metric not in METRICS or b.mode not in {'manual','spreadsheet','webhook'}:raise HTTPException(422,'Invalid metric or source mode')
         with conn() as c:
             scope(c,u,a,p,True);old=c.execute('SELECT id FROM traction_sources WHERE account_id=? AND project_id=? AND metric=?',(a,p,b.metric)).fetchone();ident=old['id'] if old else uid();secret=secrets.token_hex(32) if b.mode=='webhook' else None
             c.execute('INSERT INTO traction_sources VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,project_id,metric) DO UPDATE SET mode=excluded.mode,secret=excluded.secret,created_at=excluded.created_at',(ident,a,p,b.metric,b.mode,secret,now()))
             return {'id':ident,'metric':b.metric,'mode':b.mode,'secret':secret,'endpoint':f'/api/webhooks/{ident}'}
+    @app.post('/api/accounts/{a}/projects/{p}/manual')
+    def manual(a:str,p:str,b:ManualValue,u=Depends(current)):
+        rows=valid([{'metric':b.metric,'date':b.date,'value':b.value}])
+        row=rows[0]
+        with conn() as c:
+            scope(c,u,a,p,True)
+            s=c.execute('SELECT id,mode FROM traction_sources WHERE account_id=? AND project_id=? AND metric=?',(a,p,row['metric'])).fetchone()
+            if not s or s['mode']!='manual':raise HTTPException(409,'Choose Manual as this metric’s primary source before entering a value')
+            put(c,a,p,row,s['id'])
+            return {'ok':True,'metric':row['metric'],'date':row['date'],'value':row['value']}
     @app.post('/api/accounts/{a}/projects/{p}/imports/preview')
     async def preview(a:str,p:str,file:UploadFile=File(...),u=Depends(current)):
         with conn() as c:scope(c,u,a,p,True)
@@ -62,7 +118,7 @@ def install(app,conn,current,enforce,uid,now):
         with conn() as c:
             for metric in {r['metric'] for r in rows}:
                 s=c.execute('SELECT mode FROM traction_sources WHERE account_id=? AND project_id=? AND metric=?',(a,p,metric)).fetchone()
-                if s and s['mode']!='spreadsheet':raise HTTPException(409,f'{metric} uses a webhook; change its primary source before importing')
+                if s and s['mode']!='spreadsheet':raise HTTPException(409,f'{metric} uses a different primary source; change it before importing')
             ident=uid();c.execute('INSERT INTO traction_imports VALUES(?,?,?,?,?,0,?)',(ident,a,p,json.dumps(rows),u['id'],now()))
         return {'id':ident,'count':len(rows),'rows':rows[:25],'policy':'Replace metric/date snapshots; never add duplicate values'}
     @app.post('/api/accounts/{a}/projects/{p}/imports/{i}/commit')
@@ -83,11 +139,20 @@ def install(app,conn,current,enforce,uid,now):
     def traction(a:str,p:str,start:date|None=None,end:date|None=None,u=Depends(current)):
         if start and end and start>end:raise HTTPException(422,'Start must precede end')
         with conn() as c:
-            scope(c,u,a,p);rows=[dict(r) for r in c.execute('SELECT v.*,s.mode FROM traction_values v JOIN traction_sources s ON s.id=v.source_id WHERE v.account_id=? AND v.project_id=? AND v.day>=? AND v.day<=? ORDER BY v.day',(a,p,str(start or date.min),str(end or date.max)))]
+            scope(c,u,a,p)
+            rows=[dict(r) for r in c.execute('SELECT v.*,s.mode FROM traction_values v JOIN traction_sources s ON s.id=v.source_id WHERE v.account_id=? AND v.project_id=? AND v.day>=? AND v.day<=? ORDER BY v.day',(a,p,str(start or date.min),str(end or date.max)))]
+            snapshot_keys=[k for k,(_,_,aggregation) in METRICS.items() if aggregation=='snapshot']
+            latest_snapshots={}
+            if snapshot_keys:
+                placeholders=','.join('?' for _ in snapshot_keys)
+                snapshots=c.execute(f'SELECT v.*,s.mode FROM traction_values v JOIN traction_sources s ON s.id=v.source_id WHERE v.account_id=? AND v.project_id=? AND v.metric IN ({placeholders}) AND v.day<=? AND NOT EXISTS (SELECT 1 FROM traction_values newer WHERE newer.account_id=v.account_id AND newer.project_id=v.project_id AND newer.metric=v.metric AND newer.day>v.day AND newer.day<=?) ORDER BY v.day',(a,p,*snapshot_keys,str(end or date.max),str(end or date.max)))
+                latest_snapshots={r['metric']:dict(r) for r in snapshots}
             metrics=[]
             for k,(label,unit,agg) in METRICS.items():
-                rr=[r for r in rows if r['metric']==k];latest=rr[-1] if rr else None
-                metrics.append({'key':k,'label':label,'unit':unit,'aggregation':agg,'value':(sum(r['value'] for r in rr) if agg=='flow' else latest['value']) if latest else None,'as_of':latest['day'] if latest else None,'updated_at':latest['updated_at'] if latest else None,'source':latest['mode'] if latest else None})
+                rr=[r for r in rows if r['metric']==k]
+                latest=latest_snapshots.get(k) if agg=='snapshot' else (rr[-1] if rr else None)
+                value=(sum(r['value'] for r in rr) if agg=='flow' else latest['value']) if latest else None
+                metrics.append({'key':k,'label':label,'unit':unit,'aggregation':agg,'value':value,'as_of':latest['day'] if latest else None,'updated_at':latest['updated_at'] if latest else None,'source':latest['mode'] if latest else None})
             return {'metrics':metrics,'history':rows,'timezone':'Africa/Lagos','currency':'NGN','active_definition':'Distinct users performing a meaningful action on the reporting date (DAU)'}
     @app.post('/api/webhooks/{s}')
     async def webhook(s:str,request:Request):

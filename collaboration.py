@@ -1,9 +1,11 @@
 """Invite onboarding and account-scoped notification inbox."""
-import hashlib,secrets,os,smtplib,json
+import hashlib,secrets,os,smtplib,json,logging
 from datetime import datetime,timezone,timedelta
 from email.message import EmailMessage
 from fastapi import Depends,HTTPException,Header,BackgroundTasks
 from pydantic import BaseModel,Field
+
+logger=logging.getLogger(__name__)
 
 def notify(c,a,user,title,message,uid,now):
     c.execute('INSERT INTO notifications VALUES(?,?,?,?,?,?,0)',(uid(),a,user,title,message,now()))
@@ -19,14 +21,25 @@ def install(app,conn,current,enforce,uid,now,hash_pw):
         return r
     def send_email(ident,email,name,link):
         status='failed'
+        stage='message preparation'
         try:
             msg=EmailMessage();msg['Subject']='You are invited to Gazal';msg['From']=os.environ['SMTP_FROM'];msg['To']=email;msg.set_content(f'Hello {name},\n\nYou have been invited to Gazal. Open this link to join:\n{link}\n\nThis invitation expires in seven days. If you already have an account, sign in before accepting.')
+            stage='SMTP connection'
             with smtplib.SMTP(os.environ['SMTP_HOST'],int(os.getenv('SMTP_PORT','587')),timeout=15) as smtp:
+                stage='STARTTLS negotiation'
                 smtp.starttls()
-                if os.getenv('SMTP_USER'):smtp.login(os.environ['SMTP_USER'],os.environ['SMTP_PASSWORD'])
+                if os.getenv('SMTP_USER'):
+                    stage='SMTP authentication'
+                    smtp.login(os.environ['SMTP_USER'],os.environ['SMTP_PASSWORD'])
+                stage='message submission'
                 smtp.send_message(msg)
             status='sent'
-        except Exception:pass
+        except Exception as error:
+            detail=f'{type(error).__name__}: {error}'
+            for secret in (os.getenv('SMTP_PASSWORD'),os.getenv('SMTP_USER'),os.getenv('SMTP_FROM'),email,link):
+                if secret:
+                    detail=detail.replace(secret,'[redacted]')
+            logger.error('Invitation email delivery failed during %s (invitation_id=%s): %s',stage,ident,detail)
         with conn() as c:c.execute('UPDATE invitations SET email_status=? WHERE id=?',(status,ident))
     @app.post('/api/accounts/{a}/invitations',status_code=201)
     def invite(a:str,b:Invite,background:BackgroundTasks,u=Depends(current)):

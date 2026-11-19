@@ -1,7 +1,7 @@
 import environment
 environment.validate_runtime()
 """Gazal: self-contained multi-account MVP. Run: uvicorn app:app --reload"""
-import os, sqlite3, secrets, hashlib, hmac, json
+import os, sqlite3, secrets, hashlib, hmac, json, logging, time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from contextlib import contextmanager
@@ -13,16 +13,24 @@ from pydantic import BaseModel, Field
 ROOT=Path(__file__).parent
 DB=Path(os.getenv('GAZAL_DB') or os.getenv('PROMPTTO_DB') or str(ROOT/'promptto.sqlite3'))
 app=FastAPI(title='GAZAL.',version='0.10.1',docs_url='/docs' if os.getenv('GAZAL_ENV')!='production' else None,redoc_url=None,openapi_url='/openapi.json' if os.getenv('GAZAL_ENV')!='production' else None)
+api_logger=logging.getLogger('uvicorn.error')
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=[h.strip() for h in os.getenv('GAZAL_ALLOWED_HOSTS','localhost,127.0.0.1,testserver').split(',') if h.strip()])
 
 @app.middleware('http')
 async def response_security(request,call_next):
+    started=time.perf_counter()
     response=await call_next(request)
+    duration_ms=(time.perf_counter()-started)*1000
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['X-Frame-Options']='DENY'
     response.headers['Referrer-Policy']='same-origin'
-    if request.url.path.startswith('/api/'):response.headers['Cache-Control']='no-store'
+    if request.url.path.startswith('/api/'):
+        route=request.scope.get('route')
+        endpoint=getattr(route,'path',request.url.path)
+        response.headers['Cache-Control']='no-store'
+        response.headers['Server-Timing']=f'app;dur={duration_ms:.2f}'
+        api_logger.info('API %s %s status=%d duration_ms=%.2f',request.method,endpoint,response.status_code,duration_ms)
     if os.getenv('GAZAL_ENV')=='production':response.headers['Strict-Transport-Security']='max-age=31536000'
     return response
 
