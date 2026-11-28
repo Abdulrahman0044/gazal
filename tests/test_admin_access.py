@@ -2,7 +2,7 @@ import secrets
 from test_app import client,auth
 
 def test_all_performance_apis_admin_only():
- admin=auth('manager@promptto.local');a=client.get('/api/accounts',headers=admin).json()[0]['id'];superadmin=auth('admin@promptto.local')
+ admin=auth('manager@promptto.local's);a=client.get('/api/accounts',headers=admin).json()[0]['id'];superadmin=auth('admin@promptto.local')
  for role in ['employee','project_manager','team_lead','hr_manager']:
   email=role+secrets.token_hex(3)+'@test.example';password='RoleTestPassword2026!'
   r=client.post(f'/api/accounts/{a}/employees',headers=admin,json={'name':'Role Test','email':email,'password':password,'role':role});assert r.status_code==201

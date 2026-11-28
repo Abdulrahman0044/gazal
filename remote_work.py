@@ -114,6 +114,9 @@ def install(app,conn,current,enforce,uid,now):
    if c.execute("SELECT 1 FROM time_corrections WHERE account_id=? AND session_id=? AND decision='pending'",(a,b.session_id)).fetchone():raise HTTPException(409,'A correction is already pending')
    ident=uid();inserted=c.execute('INSERT INTO time_corrections VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id',(ident,a,b.session_id,u['id'],start.isoformat(),end.isoformat(),b.reason,'pending',None,None,None,now())).fetchone()
    if not inserted:raise HTTPException(409,'A correction is already pending')
+   from collaboration import notify
+   for admin in c.execute("SELECT user_id FROM memberships WHERE account_id=? AND active=1 AND role='account_admin' AND user_id<>?",(a,u['id'])):
+    notify(c,a,admin['user_id'],'Time correction requested',u['name']+' requested a work-session time correction.',uid,now)
    return {'id':ident}
  @app.get('/api/accounts/{a}/time-corrections')
  def corrections(a:str,u=Depends(current)):

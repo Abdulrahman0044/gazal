@@ -72,6 +72,7 @@ class Signup(BaseModel):name:str=Field(min_length=2,max_length=120);email:str=Fi
 class AccountIn(BaseModel):name:str=Field(min_length=2,max_length=100)
 class ProjectIn(BaseModel):name:str=Field(min_length=2,max_length=160);description:str='';due_date:str|None=None
 class EmployeeIn(BaseModel):name:str=Field(min_length=2,max_length=120);email:str;password:str=Field(min_length=10);role:str='employee'
+class PasswordReset(BaseModel):password:str=Field(min_length=14,max_length=200)
 class TaskIn(BaseModel):project_id:str;title:str=Field(min_length=2,max_length=200);description:str='';assignee_id:str|None=None;priority:str='medium';complexity:int=Field(default=3,ge=1,le=5);due_date:str|None=None
 class TaskUpdate(BaseModel):status:str;notes:str=''
 class ReviewIn(BaseModel):decision:str;quality:int|None=Field(default=None,ge=0,le=100);notes:str=''
@@ -163,6 +164,15 @@ def add_employee(a:str,body:EmployeeIn,u=Depends(current)):
             ident=uid();c.execute('INSERT INTO users VALUES(?,?,?,?,0)',(ident,body.name,email,hash_pw(body.password)))
         c.execute('INSERT INTO memberships VALUES(?,?,?,?,1)',(uid(),a,ident,body.role))
         return {'id':ident,'name':body.name,'email':email,'role':body.role}
+@app.post('/api/accounts/{a}/employees/{employee_id}/password')
+def reset_employee_password(a:str,employee_id:str,body:PasswordReset,u=Depends(current)):
+    with conn() as c:
+        enforce(c,u,a,{'account_admin'})
+        if employee_id==u['id']:raise HTTPException(400,'You cannot reset your own password here')
+        if not c.execute('SELECT 1 FROM memberships WHERE account_id=? AND user_id=?',(a,employee_id)).fetchone():raise HTTPException(404,'Employee not found')
+        c.execute('UPDATE users SET pw_hash=? WHERE id=?',(hash_pw(body.password),employee_id))
+        c.execute('DELETE FROM sessions WHERE user_id=?',(employee_id,))
+        return {'ok':True}
 @app.get('/api/accounts/{a}/projects')
 def projects(a:str,u=Depends(current)):
     with conn() as c:
