@@ -184,6 +184,51 @@ test('workspace navigation renders the selected page after loading its data',asy
  assert.equal(host.querySelector('[data-view="projects"]')?.classList.contains('active'),true);
  await act(async()=>root.unmount());
 });
+test('members can open task details, requirements, and submitted evidence',async()=>{
+ sessionStorage.setItem('pt_token','task-details-token');
+ const task={id:'task-1',title:'Review onboarding',description:'Read the onboarding plan.\nConfirm the validation steps.',project_name:'Launch',assignee_name:'Ada',assignee_id:'ada',priority:'high',complexity:3,status:'assigned',due_date:'2026-12-01'};
+ mock(path=>{
+  if(path==='/api/me')return {id:'ada',name:'Ada',is_super:false};
+  if(path==='/api/accounts')return [{id:'team',name:'Team',role:'employee'}];
+  if(path==='/api/accounts/team/tasks')return [task];
+  if(path.endsWith('/tasks/task-1/rubric'))return {requirements:[{text:'Verify the onboarding flow'}],documentation:[{text:'Document the result'}]};
+  if(path.endsWith('/tasks/task-1/evidence'))return [{text:'Onboarding flow verified successfully.',created_at:'2026-11-28T14:00:00+00:00'}];
+  return [];
+ });
+ const root=createRoot(host);await act(async()=>{root.render(<WorkspaceShell/>);await tick()});
+ await act(async()=>{(host.querySelector('[data-view="tasks"]') as HTMLButtonElement).click();await tick()});
+ const taskButton=host.querySelector('[data-task-details="task-1"]') as HTMLButtonElement;
+ assert.ok(taskButton);
+ await act(async()=>{taskButton.click();await tick()});
+ assert.equal((host.querySelector('#taskDetailsModal') as HTMLDialogElement).open,true);
+ assert.match(host.querySelector('#taskDetailsContent')?.textContent||'',/Read the onboarding plan/);
+ assert.match(host.querySelector('#taskDetailsContent')?.textContent||'',/Verify the onboarding flow/);
+ assert.match(host.querySelector('#taskDetailsContent')?.textContent||'',/Onboarding flow verified successfully/);
+ assert.ok(calls.some(call=>call.path.endsWith('/tasks/task-1/rubric')));
+ assert.ok(calls.some(call=>call.path.endsWith('/tasks/task-1/evidence')));
+ await act(async()=>root.unmount());
+});
+test('My Workday shows Check in and starts a work session',async()=>{
+ sessionStorage.setItem('pt_token','workday-token');
+ let active=false;
+ const stamp='2026-11-28T13:00:00+00:00';
+ mock(path=>{
+  if(path==='/api/me')return {id:'ada',name:'Ada',is_super:false};
+  if(path==='/api/accounts')return [{id:'team',name:'Team',role:'employee'}];
+  if(path.endsWith('/workday'))return {active_session:active?{id:'session',started_at:stamp,ended_at:null,duration_seconds:0,status:'working',task_id:null}:null,sessions:[],daily_update:null,corrections:[],server_now:stamp,day:'2026-11-28',report_today:{recorded_seconds:0,status_seconds:{working:0,meeting:0,break:0,away:0},approved_adjusted_seconds:0}};
+  if(path.endsWith('/work-sessions')){active=true;return {session:{id:'session',started_at:stamp,ended_at:null,duration_seconds:0,status:'working',task_id:null},already_active:false};}
+  return [];
+ });
+ const root=createRoot(host);await act(async()=>{root.render(<WorkspaceShell/>);await tick()});
+ await act(async()=>{(host.querySelector('[data-view="workday"]') as HTMLButtonElement).click();await tick()});
+ const form=host.querySelector('#workSessionForm') as HTMLFormElement;
+ const checkIn=[...form.querySelectorAll('button')].find(button=>button.textContent?.trim()==='Check in');
+ assert.ok(checkIn,'My Workday should show a Check in button');
+ await act(async()=>{form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await tick()});
+ assert.equal(calls.some(call=>call.path==='/api/accounts/team/work-sessions'),true);
+ assert.match(host.querySelector('#workSessionForm')?.textContent||'',/Update availability \/ task/);
+ await act(async()=>root.unmount());
+});
 test('traction report and data sources support dated manual counts',async()=>{
  sessionStorage.setItem('pt_token','traction-token');
  let activeUsers=21,manualSource=false;
@@ -269,6 +314,31 @@ test('admin workspace opens performance policy and notification dropdown',async(
  await act(async()=>{(host.querySelector('#notificationToggle') as HTMLButtonElement).click()});assert.equal((host.querySelector('#notificationDropdown') as HTMLElement).hidden,true);
  await act(async()=>root.unmount());
 });
+test('admin dashboard updates its notification badge and alerts on new activity',async()=>{
+ sessionStorage.setItem('pt_token','notification-poll-token');
+ let notifications:any[]=[];
+ let pollNotifications:(()=>void)|undefined;
+ const originalSetInterval=window.setInterval;
+ window.setInterval=((handler:TimerHandler,timeout?:number)=>{
+  if(timeout===60000&&typeof handler==='function')pollNotifications=handler as ()=>void;
+  return (originalSetInterval as any).call(window,handler,timeout);
+ }) as any;
+ mock(path=>{
+  if(path==='/api/me')return {id:'admin',name:'Admin',is_super:false};
+  if(path==='/api/accounts')return [{id:'team',name:'Team',role:'account_admin'}];
+  if(path.endsWith('/notifications'))return notifications;
+  if(path.endsWith('/dashboard'))return {total:0,approved:0,overdue:0,active_projects:0,status_counts:{}};
+  return [];
+ });
+ const root=createRoot(host);await act(async()=>{root.render(<WorkspaceShell/>);await tick()});
+ assert.equal(host.querySelector('#unreadBadge')?.textContent,'');
+ notifications=[{id:'submission',title:'Work ready for review',message:'A task has been submitted.',is_read:0,created_at:'2026-11-28T14:00:00+00:00'}];
+ await act(async()=>{pollNotifications?.();await tick()});
+ assert.equal(host.querySelector('#unreadBadge')?.textContent,'1');
+ assert.match(host.querySelector('#toast')?.textContent||'',/Work ready for review: A task has been submitted/);
+ await act(async()=>root.unmount());
+ window.setInterval=originalSetInterval;
+});
 test('Strict Mode cancels initial workspace boot without logging out the next mount',async()=>{
  sessionStorage.setItem('pt_token','strict-token');
  const responder=(path:string)=>path==='/api/me'?{id:'ada',name:'Ada'}:[];
@@ -328,4 +398,35 @@ test('workspace navigation keeps current content while page data loads and avoid
  await act(async()=>root.unmount());
  assert.equal(projectCalls.length,1);
  assert.equal(employeeCalls.length,0);
+});
+test('all members can choose and save a theme, and system mode follows device changes',async()=>{
+ sessionStorage.setItem('pt_token','theme-settings-token');
+ const oldLocalStorage=(globalThis as any).localStorage;
+ const oldMatchMedia=window.matchMedia;
+ (globalThis as any).localStorage=window.localStorage;
+ window.localStorage.clear();
+ let prefersDark=false,systemChange:(()=>void)|undefined;
+ window.matchMedia=((query:string)=>({matches:query.includes('prefers-color-scheme')?prefersDark:false,media:query,addEventListener:(type:string,handler:()=>void)=>{if(query.includes('prefers-color-scheme'))systemChange=handler},removeEventListener:()=>{}})) as any;
+ mock(path=>{
+  if(path==='/api/me')return {id:'ada',name:'Ada',is_super:false};
+  if(path==='/api/accounts')return [{id:'team',name:'Team',role:'employee'}];
+  if(path.endsWith('/dashboard'))return {total:0,approved:0,overdue:0,active_projects:0,status_counts:{}};
+  return [];
+ });
+ const root=createRoot(host);await act(async()=>{root.render(<WorkspaceShell/>);await tick()});
+ const settings=host.querySelector('[data-view="settings"]') as HTMLButtonElement;
+ assert.equal(settings.hidden,false);
+ await act(async()=>{settings.click();await tick()});
+ const selector=host.querySelector('#themePreference') as HTMLSelectElement;
+ assert.deepEqual([...selector.options].map(option=>option.value),['system','light','dark','ocean','sunset']);
+ assert.equal(selector.value,'system');assert.equal(document.documentElement.dataset.gazalTheme,'light');
+ await act(async()=>{selector.value='ocean';selector.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});
+ assert.equal(document.documentElement.dataset.gazalTheme,'ocean');
+ assert.equal(window.localStorage.getItem('gazal-theme:ada'),'ocean');
+ await act(async()=>{selector.value='system';selector.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});
+ prefersDark=true;systemChange?.();
+ assert.equal(document.documentElement.dataset.gazalTheme,'dark');
+ await act(async()=>root.unmount());
+ window.matchMedia=oldMatchMedia;
+ if(oldLocalStorage===undefined)delete (globalThis as any).localStorage;else (globalThis as any).localStorage=oldLocalStorage;
 });

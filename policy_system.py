@@ -90,7 +90,12 @@ def install(app,conn,current,enforce,uid,now,event):
    role=enforce(c,u,a,{'employee','account_admin','project_manager','team_lead'});r=task(c,a,t)
    if role=='employee' and r['assignee_id']!=u['id']:raise HTTPException(403,'Not your task')
    if r['status'] in {'approved','cancelled'}:raise HTTPException(409,'Task is closed')
-   ident=uid();c.execute('INSERT INTO task_evidence VALUES(?,?,?,?,?,?)',(ident,a,t,b.text,u['id'],now()));return {'id':ident}
+   ident=uid();c.execute('INSERT INTO task_evidence VALUES(?,?,?,?,?,?)',(ident,a,t,b.text,u['id'],now()))
+   if role=='employee':
+    from collaboration import notify
+    for admin in c.execute("SELECT user_id FROM memberships WHERE account_id=? AND active=1 AND role='account_admin'",(a,)):
+     notify(c,a,admin['user_id'],'New task evidence',u['name']+' submitted evidence for '+r['title']+'.',uid,now)
+   return {'id':ident}
  @app.get('/api/accounts/{a}/tasks/{t}/evidence')
  def get_evidence(a:str,t:str,u=Depends(current)):
   with conn() as c:

@@ -24,6 +24,8 @@ def test_policy_lifecycle_and_guardrails():
  client.post(base+'/policies',headers=h,json={**body,'nlp_weight':0,'name':'Second version'})
  assert client.post(t+'/rubric',headers=eh,json=rubric).status_code==403
  e=client.post(t+'/evidence',headers=eh,json={'text':'Secure login implemented; setup instructions included and tests verified.'}).json()['id']
+ admin_notes=client.get(base+'/notifications',headers=h).json()
+ assert any(n['title']=='New task evidence' and 'Policy-driven task' in n['message'] for n in admin_notes)
  assert client.get(t+'/nlp-suggestions',headers=eh).status_code==403
  assert client.get(t+'/nlp-suggestions',headers=h).json()['requirements'][0]['matches']
  client.post(t+'/transition',headers=eh,json={'status':'in_progress'});client.post(t+'/transition',headers=eh,json={'status':'submitted'})

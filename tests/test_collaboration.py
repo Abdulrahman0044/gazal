@@ -64,4 +64,8 @@ def test_task_notifications_and_due_reminders():
  assert client.post(f'/api/accounts/{a}/task-reminders',headers=eh).status_code==403
  assert client.post(f'/api/accounts/{a}/task-reminders',headers=h).json()['created']>=1
  assert client.post(f'/api/accounts/{a}/task-reminders',headers=h).json()['created']==0
+ assert client.post(f'/api/accounts/{a}/tasks/{r.json()["id"]}/transition',headers=eh,json={'status':'in_progress'}).status_code==200
+ assert client.post(f'/api/accounts/{a}/tasks/{r.json()["id"]}/transition',headers=eh,json={'status':'submitted'}).status_code==200
+ admin_notes=client.get(f'/api/accounts/{a}/notifications',headers=h).json()
+ assert any(n['title']=='Work ready for review' and 'Notification test' in n['message'] for n in admin_notes)
  assert client.get('/admin/login').status_code==200 and client.get('/employee/login').status_code==200

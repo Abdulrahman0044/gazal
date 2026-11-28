@@ -40,6 +40,7 @@ def test_correction_keeps_original_and_requires_other_admin():
  body={'session_id':s,'requested_start':start,'requested_end':end,'reason':'Correct the recorded work session times'}
  assert client.post(b+'/time-corrections',headers=eh,json={**body,'requested_end':(now+timedelta(hours=1)).isoformat()}).status_code==422
  r=client.post(b+'/time-corrections',headers=eh,json=body);assert r.status_code==201,r.text;i=r.json()['id']
+ notes=client.get(b+'/notifications',headers=h).json();assert any(n['title']=='Time correction requested' and 'requested a work-session time correction' in n['message'] for n in notes)
  assert client.post(b+'/time-corrections',headers=eh,json=body).status_code==409
  assert client.post(b+f'/time-corrections/{i}/decision',headers=eh,json={'decision':'approved','notes':'Correction is verified'}).status_code==403
  with conn() as c:original=dict(c.execute('SELECT * FROM work_sessions WHERE id=?',(s,)).fetchone())
